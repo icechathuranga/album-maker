@@ -223,15 +223,16 @@ def probe(photo):
         w, h = h, w
     photo.width, photo.height = w, h
 
-    if dt:
-        photo.taken, photo.taken_src = dt, "exif"
-        return True
-
-    # No EXIF. Try the filename before falling back to the file's own dates,
-    # which usually record when it was copied rather than when it was taken.
+    # The time a phone writes into the filename (IMG20250110065601) is the
+    # capture time and survives editing or re-export; EXIF does not - an edit
+    # or a copy can rewrite DateTimeOriginal to the day the copy was made,
+    # months after the shot. So a full timestamp in the name is trusted over
+    # EXIF; EXIF is used only when the name carries no usable time of its own.
     named, has_time = _filename_datetime(photo.name)
     if named and has_time:
         photo.taken, photo.taken_src = named, "filename"
+    elif dt:
+        photo.taken, photo.taken_src = dt, "exif"
     elif named:
         photo.taken, photo.taken_src = named, "filename-date-only"
     else:

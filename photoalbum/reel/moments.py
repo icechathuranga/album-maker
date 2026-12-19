@@ -233,7 +233,43 @@ def clip_moments(clip, rich=False):
         if len(picks) >= cap:
             break
         add(m, "best")
-    return sorted(picks[:cap], key=lambda m: m.centre)
+    picks = sorted(picks[:cap], key=lambda m: m.centre)
+    if rich:
+        # Every moment may be used and held long: each reaches out over the
+        # clip's usable footage round it, and two moments of one clip meet
+        # half-way, so no footage plays twice.
+        step = 1.0 / analyse.RATE
+        for m in picks:
+            i = int(np.searchsorted(t, m.lo))
+            while i - 1 >= 0 and not bad[i - 1]:
+                i -= 1
+            j = int(np.searchsorted(t, m.hi - step))
+            while j + 1 < len(t) and not bad[j + 1]:
+                j += 1
+            m.lo = min(m.lo, float(t[i]))
+            m.hi = max(m.hi, min(clip.duration - 0.1, float(t[j]) + step))
+        for a, b in zip(picks, picks[1:]):
+            if a.hi > b.lo:
+                mid = max(a.centre, min(b.centre, (a.hi + b.lo) / 2.0))
+                a.hi, b.lo = mid, mid
+        picks = [m for m in picks if m.span >= MIN_SPAN]
+        for m in picks:
+            if m.action is not None:
+                m.action = min(max(m.action, m.lo), m.hi)
+    return picks
+
+
+def whole_moment(clip):
+    """One moment that is the whole clip, start to end (whole.txt)."""
+    tl = clip.timeline
+    if not tl or not tl["t"]:
+        return None
+    g, bad, people, motion, loud = goodness(tl)
+    n = len(tl["t"])
+    m = _make(clip, tl, g, people, motion, loud, int(np.argmax(g)), 0, n - 1,
+              0.0, float(clip.duration))
+    m.tag, m.action = "whole", 0.0
+    return m
 
 
 def photo_moment(photo):
@@ -252,9 +288,13 @@ def photo_moment(photo):
     return m
 
 
-def collect(clips, photos, rich=False):
+def collect(clips, photos, rich=False, whole=()):
     moments = []
     for c in clips:
+        if c.name.lower() in whole:
+            m = whole_moment(c)
+            moments.extend([m] if m else [])
+            continue
         moments.extend(clip_moments(c, rich))
     moments.extend(photo_moment(p) for p in photos)
     return moments

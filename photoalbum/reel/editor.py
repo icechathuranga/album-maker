@@ -49,6 +49,11 @@ FAMILIES = {"true": ("natural", "soft", "crisp", "film"),
             "warm": ("warm", "golden", "natural", "film")}
 CHAPTER_CAP = 0.30        # no chapter takes more than this share of the film
 SAME_MOMENT = 10.0        # two moments of one clip closer than this repeat
+# One source clip gives at most this many shots, so a single long recording
+# can't dominate the cut (one clip played eleven times). Scarce footage (rich)
+# is allowed a little more, then lengths fill the film rather than repeats.
+MAX_PER_CLIP = 2
+MAX_PER_CLIP_RICH = 3
 SCENE_GAP = 600.0         # clips of a chapter within 10 minutes are one scene
 NEAR_DUP_BITS = 18
 BREATH_EVERY = 35.0       # seconds between held shots
@@ -188,7 +193,7 @@ def _scenes(chapter, rich=False):
         secs[scene_of[id(c)]] = secs.get(scene_of[id(c)], 0.0) + c.duration
     # A long continuous scene can give many shots: one per minute filmed.
     # With scarce footage, every moment a scene gives may be used.
-    caps = {s: 16 if rich else int(min(16, 3 + v // 60)) for s, v in secs.items()}
+    caps = {s: 999 if rich else int(min(16, 3 + v // 60)) for s, v in secs.items()}
     return scene_of, caps
 
 
@@ -200,7 +205,8 @@ def _select(chapter, style, rnd):
     jitter = {id(m): rnd.uniform(0.0, 0.2) for m in chapter.moments}
     scene_of, caps = _scenes(chapter, style.get("rich"))
     max_photos = [want if not chapter.has_clips else int(round(style["photo_share"] * want))]
-    chosen, per_scene = [], {}
+    chosen, per_scene, per_src = [], {}, {}
+    clip_cap = MAX_PER_CLIP_RICH if style.get("rich") else MAX_PER_CLIP
     max_cut = _max_cut(style)
 
     def seconds(m):
@@ -225,6 +231,8 @@ def _select(chapter, style, rnd):
             return False
         if m.kind == "clip":
             if m.shake is not None and m.shake > 0.02:
+                return False
+            if per_src.get(id(m.src), 0) >= clip_cap:   # one clip can't dominate
                 return False
             s = scene_of.get(id(m.src), 0)
             if per_scene.get(s, 0) >= caps.get(s, 3):
@@ -255,6 +263,7 @@ def _select(chapter, style, rnd):
                 if m.kind == "clip":
                     s = scene_of.get(id(m.src), 0)
                     per_scene[s] = per_scene.get(s, 0) + 1
+                    per_src[id(m.src)] = per_src.get(id(m.src), 0) + 1
     # Every chapter shows where it was: include its best wide shot.
     if chosen and not any(m.wide for m in chosen):
         wides = [m for m in chapter.moments if m.wide and m not in chosen
@@ -370,7 +379,9 @@ def _lengths(seq, chapters_of, style, seed, opener, closer, protect=()):
     for m in seq:
         ch = chapters_of[id(m)]
         speed = 1.0
-        if m is opener:
+        if m.tag == "whole":
+            d = m.span
+        elif m is opener:
             d = rnd.uniform(4.0, 6.0)
         elif m is closer:
             d = rnd.uniform(4.0, 5.0)
@@ -441,7 +452,7 @@ def _start(m, d, sp):
     return min(max(a - 0.4, m.lo), max(m.lo, m.hi - need))
 
 
-def _no_reuse(items, keep):
+def _no_reuse(items, keep, tight=False):
     """Never show the same footage twice. Each clip shot claims the stretch
     of the clip it plays (padded a little for later beat-fitting); a shot
     that would overlap one already placed moves to its own centre, and is
@@ -452,7 +463,9 @@ def _no_reuse(items, keep):
         if m.kind != "clip":
             out.append(x)
             continue
-        need = d * sp * 1.25 + REUSE_GAP
+        # Scarce footage: shots will only grow within their own spans, so
+        # no room is held back for it.
+        need = d * sp + 0.25 if tight else d * sp * 1.25 + REUSE_GAP
         spans = used.setdefault(id(m.src), [])
 
         def free(a):
@@ -518,6 +531,7 @@ def _on_beats(items, style, seed, music):
             (m, d, sp), k = keep[i]
             n = (k + step) * period * sp
             if k + step < 1 or (m.kind == "clip" and n > m.span) or \
+                    (step < 0 and m.tag == "whole") or \
                     (step > 0 and m.kind == "photo" and n > PHOTO_HOLD):
                 continue
             keep[i] = ((m, d, sp), k + step)
@@ -752,7 +766,10 @@ def _build(event, title, subtitle, moments, seed, opts, music, frame_at, photo_r
     by_seg = {}
     for m in moments:
         by_seg.setdefault(m.segment, []).append(m)
-    floor = 3       # a chapter of one or two shots is an interlude
+    # A chapter of one or two shots is normally an interlude, folded away; but
+    # scarce footage (rich) means "show everything", so a lone early morning or
+    # a single day keeps its place in the timeline rather than being dropped.
+    floor = 1 if style.get("rich") else 3
     chapters = [_Chapter(s, by_seg[s]) for s in sorted(by_seg)]
     real = [c for c in chapters if len(c.moments) >= floor] or chapters
     _budgets(real, style["duration"], style["emphasis"])
@@ -770,28 +787,35 @@ def _build(event, title, subtitle, moments, seed, opts, music, frame_at, photo_r
     closer = _closer(real, style) if len(real) > 1 or len(real[0].moments) > 1 else None
     if closer is opener:
         closer = None
-    for m in (opener, closer):
+    # Clips named in whole.txt always play, start to end, uncut.
+    whole = [m for m in moments if m.tag == "whole"]
+    for m in [opener, closer] + whole:
         if m is not None and m not in chosen:
             chosen.append(m)
     seq = sorted(chosen, key=_when)
+    if style.get("rich"):
+        # Scarce footage: nothing is left out, so the film opens and closes
+        # on the first and last moments of the day.
+        opener = seq[0]
+        closer = seq[-1] if len(seq) > 1 else None
     # Nothing before the opener, nothing after the closer.
     seq = seq[seq.index(opener):]
     if closer is not None:
         seq = seq[:seq.index(closer) + 1]
-    keep = {id(opener)} | ({id(closer)} if closer else set())
+    keep = {id(opener)} | ({id(closer)} if closer else set()) | {id(m) for m in whole}
     seq = _tidy(seq, chapter_of, keep)
-    protect = set()
+    protect = {id(m) for m in whole}
     if finale:
         # The film's own last scene leads into them; the last is held longest.
         for m in finale:
             chapter_of[id(m)] = real[-1]
-        protect = {id(m) for m in seq if m is closer} | {id(m) for m in finale}
+        protect |= {id(m) for m in seq if m is closer} | {id(m) for m in finale}
         keep |= protect
         seq = seq + finale
         closer = finale[-1]
 
     items = _lengths(seq, chapter_of, style, seed, opener, closer, protect)
-    items = _no_reuse(items, keep)
+    items = _no_reuse(items, keep, tight=bool(style.get("rich")))
     if music:
         timed, music_plan = _on_beats(items, style, seed, music["analysis"])
     else:
@@ -846,13 +870,24 @@ def _build(event, title, subtitle, moments, seed, opts, music, frame_at, photo_r
                         break
             i += 2 if (i + 1 < len(timed) and upright(timed[i][0])
                        and upright(timed[i + 1][0])) else 1
+        def fills(x, y):
+            # Each half plays for the pair's whole time. With scarce footage
+            # every moment is in the film, so a half that ran past its own
+            # span would show footage again; it stands alone instead.
+            if not style.get("rich"):
+                return True
+            need = x[1] + y[1]
+            return all(z[0].kind != "clip" or z[0].span >= need * z[2] for z in (x, y))
+
         i = 0
         while i < len(timed):
             m = timed[i][0]
             if upright(m):
                 n_ = timed[i + 1][0] if i + 1 < len(timed) else None
+                # A whole clip stands alone: it is watched, not glimpsed.
                 if n_ is not None and upright(n_) and n_.segment == m.segment \
-                        and day(n_) == day(m):
+                        and day(n_) == day(m) and "whole" not in (m.tag, n_.tag) \
+                        and fills(timed[i], timed[i + 1]):
                     layout[i], layout[i + 1] = "left", "right"
                     i += 2
                     continue

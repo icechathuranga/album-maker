@@ -190,7 +190,9 @@ def make(event, inbox, outbox, root, opts, seed, variants=1, recipe_file=None,
     # near-duplicates of each other, as a burst of group photos is.
     ending = config.read_list_ordered(event_dir, "ending.txt")
     cover_names = config.read_list_ordered(event_dir, "cover.txt")
-    keep = set(keep) | set(ending) | set(cover_names)
+    # whole.txt: clips that play from start to end, as one uncut shot.
+    whole = config.read_list_ordered(event_dir, "whole.txt")
+    keep = set(keep) | set(ending) | set(cover_names) | set(whole)
     if ending:
         opts = dict(opts, ending=ending)
 
@@ -222,11 +224,11 @@ def make(event, inbox, outbox, root, opts, seed, variants=1, recipe_file=None,
     target = target or editor.DEFAULT_DURATION
     # Judged on what the usual moments would give, not on raw footage: a
     # dozen minutes of handheld party video may hold only two good ones.
-    found = moments.collect(clips, photos)
+    found = moments.collect(clips, photos, whole=whole)
     usable = sum(min(m.span, 6.0) if m.kind == "clip" else 3.0 for m in found)
     if usable < RICH_RATIO * target:
         opts = dict(opts, rich=True)
-        found = moments.collect(clips, photos, rich=True)
+        found = moments.collect(clips, photos, rich=True, whole=whole)
         if verbose:
             print("  only %s of good moments for a %s film: using every good moment" % (
                 _mmss(usable), _mmss(target)))
