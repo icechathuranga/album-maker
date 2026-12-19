@@ -96,10 +96,11 @@ than fighting the settings — they always win.
 
 ## How it decides
 
-1. **Read** every photo, correct rotation, and work out when it was taken:
-   EXIF first, then the timestamp most cameras write into the filename
-   (`IMG20260301105643`), which survives copying when EXIF does not, then the
-   file date, then interpolation from its neighbours. Pages run in that order.
+1. **Read** every photo, correct rotation, and work out when it was taken: the
+   timestamp most cameras write into the filename (`IMG20260301105643`) first,
+   because it is the capture time and survives editing or re-export, which can
+   rewrite EXIF to the day the copy was made; then EXIF, then the file date,
+   then interpolation from its neighbours. Pages run in that order.
 2. **Score** on two independent axes. *Technical* (sharpness, exposure,
    contrast, noise, JPEG blocking) is a gate. *Content* (faces, how big they
    are, eyes open, posed groups, single-subject portraits, subject isolation,
@@ -269,13 +270,17 @@ Put phone videos (`.mp4 .mov .m4v .3gp .webm .mkv`) beside the photos in
 `inbox/<Event>/`, and your own music (`.mp3 .m4a .wav .flac`) in `music/`
 next to the tool or in the event folder; nothing is downloaded, and
 `music/` is kept out of git. List clips you do not want in the event's
-`skip.txt`, as for the album. Two more lists in the event folder, one
+`skip.txt`, as for the album. Three more lists in the event folder, one
 filename per line:
 
 ```
 inbox/<Event>/ending.txt   → the film ends on these photos, in this order
 inbox/<Event>/cover.txt    → the thumbnails use the best of these, whole
+inbox/<Event>/whole.txt    → these clips play start to end, as one uncut shot
 ```
+
+A clip in `whole.txt` stands alone in a wide film (never paired) and is
+trimmed only to the nearest beat.
 
 Photos named there are used even when they are near-duplicates of each
 other, as a burst of group photos is. A group photo on the YouTube
@@ -314,6 +319,11 @@ The rules follow how a professional editor cuts a travel or event film:
   where twelve minutes of video may hold only two good ones), every clip gives a moment every 10 s, shots may run up to 9 s,
   a quick pan or a lone quarter-second jolt no longer splits a good shot,
   and every good moment is offered before the film is thinned to length.
+  Each moment reaches out over the usable (sharp, steady) footage round
+  it, two moments of one clip meet half-way so nothing plays twice, and
+  the film opens and closes on the first and last moments. In a wide film
+  two portrait clips share the frame only when both have footage for the
+  pair's whole time.
   If the good material still runs out before the song, the film ends on
   a whole musical phrase rather than stretching weak footage.
   When an exact length is asked for, shots are lengthened a beat at a
